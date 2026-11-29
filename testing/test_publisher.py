@@ -1,0 +1,104 @@
+import importlib.util
+import json
+from unittest.mock import Mock
+
+import pytest
+
+
+spec = importlib.util.spec_from_file_location("publish", "scripts/publish-unofficialpi.py")
+publisher = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(publisher)
+ENV = {"OCTOPI_RUN_ID": "42", "OCTOPI_RUN_ATTEMPT": "1", "OCTOPI_SHA": "octopi"}
+
+
+@pytest.fixture
+def artifacts(tmp_path):
+    root = tmp_path / "artifacts"
+    for arch in publisher.DEVICES:
+        directory = root / f"octopi-publish-{arch}"
+        directory.mkdir(parents=True)
+        archive = directory / "test.zip"
+        archive.write_bytes(arch.encode())
+        publisher.write_json(directory / "provenance.json", {
+            "archive": archive.name, "architecture": arch, "version": "1.2.0",
+            "octopi_sha": "octopi", "custompios_sha": "custompios",
+            "run_id": "42", "run_attempt": "1",
+            "entry": {
+                "image_download_sha256": publisher.digest(archive, "sha256"),
+                "image_download_size": archive.stat().st_size,
+            },
+        })
+    return root
+
+
+@pytest.mark.parametrize("channel,folders", [
+    ("nightly", [publisher.NIGHTLY["arm64"], publisher.NIGHTLY["armhf"]]),
+    ("rc", [f"{publisher.ROOT}/rcs"] * 2),
+    ("stable", [publisher.ROOT] * 2),
+])
+def test_prepare(channel, folders, artifacts, tmp_path):
+    token, entries, uploads = publisher.prepare(channel, artifacts, tmp_path, "2026-11-29", ENV)
+    assert token == "42-1"
+    assert len({entry["url"] for entry in entries}) == 2
+    for entry, folder in zip(entries, folders):
+        assert entry["url"].startswith(f"{publisher.WEB}{folder}/")
+        assert any(publisher.WEB + destination == entry["url"] for _, destination in uploads)
+
+
+@pytest.mark.parametrize("bad", ["old-run", "corrupt", "mixed-source"])
+def test_reject_bad_artifacts(bad, artifacts, tmp_path):
+    directory = artifacts / "octopi-publish-armhf"
+    manifest = directory / "provenance.json"
+    data = json.loads(manifest.read_text())
+    if bad == "old-run":
+        data["run_attempt"] = "0"
+    elif bad == "mixed-source":
+        data["custompios_sha"] = "other"
+    else:
+        (directory / "test.zip").write_bytes(b"other")
+    publisher.write_json(manifest, data)
+    with pytest.raises(ValueError):
+        publisher.prepare("nightly", artifacts, tmp_path, "2026-11-29", ENV)
+
+
+def test_nightly_preserves_releases_and_drops_jenkins():
+    def entry(path):
+        return {"url": publisher.WEB + publisher.ROOT + path}
+
+    stable = entry("/stable.zip")
+    rc = entry("/rcs/rc.zip")
+    bad = entry("/nightly/stale.zip")
+    good = entry("/nightly/previous-gha-41-1-armhf.zip")
+    older = entry("/nightly/older-gha-40-1-armhf.zip")
+    new = entry("/nightly/new-gha-42-1-armhf.zip")
+    previous = {"os_list": [stable, rc, bad, good, older]}
+    assert publisher.update_feed(previous, "nightly", [new])["os_list"] == [stable, rc, new, good]
+
+
+@pytest.mark.parametrize("fail", ["upload", "hash", None])
+def test_feed_switch_happens_only_after_verification(fail, monkeypatch, tmp_path):
+    calls = []
+    archive = tmp_path / "test.zip"
+    entry = {"url": "https://unofficialpi.org/test.zip"}
+    feed = tmp_path / "feed.json"
+
+    def upload(path, destination, token):
+        calls.append(destination)
+        if fail == "upload":
+            raise OSError("upload failed")
+
+    def verify(entry):
+        calls.append(entry["url"])
+        if fail == "hash":
+            raise ValueError("hash mismatch")
+
+    server = Mock(upload=upload)
+    monkeypatch.setattr(publisher, "check_public", verify)
+    args = (server, "42-1", [entry], [(archive, "/test.zip")], feed)
+    if fail:
+        with pytest.raises((OSError, ValueError)):
+            publisher.publish(*args)
+        assert publisher.FEED not in calls
+    else:
+        publisher.publish(*args)
+        assert calls == ["/test.zip", entry["url"], publisher.FEED]

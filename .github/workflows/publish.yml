@@ -1,0 +1,113 @@
+name: Publish OctoPi
+
+on:
+  schedule:
+    # Retry discovery after delayed OctoPi builds without re-uploading a run.
+    - cron: '35 4,6,8,10 * * *'
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: OctoPi Build Image run ID
+        required: true
+        type: string
+      channel:
+        type: choice
+        options: [nightly, rc, stable]
+        default: nightly
+      publish:
+        description: Write to unofficialpi.org (otherwise preview only)
+        type: boolean
+        default: false
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  source:
+    if: >-
+      github.repository == 'guysoft/OctoPi-CI' &&
+      (github.event_name == 'workflow_dispatch' || vars.UNOFFICIALPI_PUBLISH_ENABLED == 'true')
+    runs-on: ubuntu-latest
+    outputs:
+      run_id: ${{ steps.source.outputs.run_id }}
+      sha: ${{ steps.source.outputs.sha }}
+      attempt: ${{ steps.source.outputs.attempt }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: source
+        run: |
+          args=("$CHANNEL")
+          if [[ -n "$RUN_ID" ]]; then args+=(--run-id "$RUN_ID"); fi
+          if [[ "$LIVE" == "true" ]]; then args+=(--live); fi
+          python3 scripts/select_run.py "${args[@]}"
+        env:
+          GH_TOKEN: ${{ secrets.OCTOPI_ACTIONS_READ_TOKEN || github.token }}
+          RUN_ID: ${{ inputs.run_id }}
+          CHANNEL: ${{ inputs.channel || 'nightly' }}
+          LIVE: ${{ github.event_name == 'schedule' || inputs.publish }}
+
+  preview:
+    if: github.event_name == 'workflow_dispatch' && !inputs.publish
+    needs: source
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          repository: guysoft/OctoPi
+          run-id: ${{ needs.source.outputs.run_id }}
+          github-token: ${{ secrets.OCTOPI_ACTIONS_READ_TOKEN || github.token }}
+          pattern: octopi-publish-*
+          path: artifacts
+      - run: python3 scripts/publish-unofficialpi.py "$CHANNEL" --preview
+        env:
+          CHANNEL: ${{ inputs.channel }}
+          OCTOPI_RUN_ID: ${{ needs.source.outputs.run_id }}
+          OCTOPI_RUN_ATTEMPT: ${{ needs.source.outputs.attempt }}
+          OCTOPI_SHA: ${{ needs.source.outputs.sha }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unofficialpi-preview
+          path: preview/
+          if-no-files-found: error
+
+  publish:
+    if: >-
+      github.ref == 'refs/heads/main' && needs.source.outputs.run_id != '' &&
+      (github.event_name == 'schedule' ||
+       (inputs.publish && vars.UNOFFICIALPI_MANUAL_PUBLISH_ENABLED == 'true'))
+    needs: source
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: unofficialpi-${{ inputs.channel || 'nightly' }}
+    concurrency:
+      group: unofficialpi-octopi
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          repository: guysoft/OctoPi
+          run-id: ${{ needs.source.outputs.run_id }}
+          github-token: ${{ secrets.OCTOPI_ACTIONS_READ_TOKEN || github.token }}
+          pattern: octopi-publish-*
+          path: artifacts
+      - uses: astral-sh/setup-uv@v5
+      - run: uv run --with 'paramiko==3.5.1' scripts/publish-unofficialpi.py "$CHANNEL"
+        env:
+          CHANNEL: ${{ inputs.channel || 'nightly' }}
+          OCTOPI_RUN_ID: ${{ needs.source.outputs.run_id }}
+          OCTOPI_RUN_ATTEMPT: ${{ needs.source.outputs.attempt }}
+          OCTOPI_SHA: ${{ needs.source.outputs.sha }}
+          UNOFFICIALPI_SFTP_HOST: ${{ vars.UNOFFICIALPI_SFTP_HOST }}
+          UNOFFICIALPI_SFTP_USER: ${{ vars.UNOFFICIALPI_SFTP_USER }}
+          UNOFFICIALPI_SFTP_KEY: ${{ secrets.UNOFFICIALPI_SFTP_KEY }}
+          UNOFFICIALPI_SFTP_PASSWORD: ${{ secrets.UNOFFICIALPI_SFTP_PASSWORD }}
+          UNOFFICIALPI_SFTP_KNOWN_HOSTS: ${{ secrets.UNOFFICIALPI_SFTP_KNOWN_HOSTS }}

@@ -1,0 +1,64 @@
+# OctoPi-CI
+
+OctoPi builds and tests images in [`guysoft/OctoPi`](https://github.com/guysoft/OctoPi).
+This repository downloads the tested ZIPs, checks their provenance, and publishes
+to `unofficialpi.org`. It never rebuilds images.
+
+## Preview without publishing
+
+Run **Publish OctoPi** from Actions with an OctoPi `Build Image` run ID and leave
+`publish` unchecked. The run must be green and contain both `octopi-publish-*`
+artifacts. The preview reads the public Raspberry Pi Imager feed over HTTPS and
+produces an `unofficialpi-preview` artifact. It never connects to SFTP.
+Run `46250177972` is the original pre-merge test build (while artifacts last).
+
+If the built-in token cannot download across repositories, set
+`OCTOPI_ACTIONS_READ_TOKEN` to a fine-grained token with **Actions: read** access
+to `guysoft/OctoPi` only. No token is needed in the OctoPi workflow.
+
+## Live cutover
+
+1. Create `unofficialpi-nightly`, `unofficialpi-rc`, and `unofficialpi-stable`
+   environments as needed. Restrict them to `main`; require approval for RC
+   and stable, and for the first nightly rehearsal.
+2. In each environment, set variables `UNOFFICIALPI_SFTP_HOST` and
+   `UNOFFICIALPI_SFTP_USER`. Set secrets `UNOFFICIALPI_SFTP_KNOWN_HOSTS` (a
+   verified OpenSSH known_hosts entry) and exactly one of
+   `UNOFFICIALPI_SFTP_PASSWORD` (accepts the existing Jenkins credential)
+   or `UNOFFICIALPI_SFTP_KEY` (an unencrypted SSH private key).
+   Verify write access and atomic replacement on the host before cutover.
+3. After OctoPi emits the publish artifacts on `devel`, back up the live feed.
+   Pause `OctoPi - Both` in Jenkins and drain any OctoPi publish or feed jobs.
+   Keep the shared Jenkins pipelines for other distros.
+4. Set repository variable `UNOFFICIALPI_MANUAL_PUBLISH_ENABLED=true` and
+   dispatch an approved nightly publish using a successful **scheduled**
+   OctoPi `devel` run ID. Feature branch builds can only preview. RC and stable
+   require a successful OctoPi tag build and explicit manual approval.
+5. Check both downloads in Raspberry Pi Imager, then set repository variable
+   `UNOFFICIALPI_PUBLISH_ENABLED=true`. Discovery runs at 04:35, 06:35, 08:35,
+   and 10:35 UTC to allow for delayed builds. It publishes the newest successful
+   scheduled build only once. It skips if the latest build failed, is still
+   running, is more than 30 hours old, or is already published.
+
+| Channel | `unofficialpi.org` directory |
+| --- | --- |
+| armhf nightly | `/Distros/OctoPi/nightly/` |
+| arm64 nightly | `/Distros/OctoPi/nightly-arm64/` |
+| RC | `/Distros/OctoPi/rcs/` |
+| Stable | `/Distros/OctoPi/` |
+
+Both public ZIPs must match their SHA-256 checksums before the publisher
+atomically replaces `/rpi-imager/rpi-imager-octopi.json`. The nightly feed keeps
+stable and RC entries and one previous Actions nightly per architecture. HTTPS
+readback roughly doubles transfer for each published build. ZIPs already on
+disk are not pruned by this workflow.
+
+If publish fails, leave the last verified feed in place and inspect the run.
+To pause production, disable both repository publish variables. Do not resume
+the stale OctoPi Jenkins publishing path.
+
+## Local tests
+
+```sh
+uv run --with pytest pytest
+```

@@ -1,0 +1,208 @@
+"""Publish verified artifacts from a selected OctoPi workflow run."""
+
+import argparse
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import tempfile
+from urllib.parse import urlsplit
+from urllib.request import urlopen
+
+from select_run import is_published
+
+
+WEB = "https://unofficialpi.org"
+ROOT = "/Distros/OctoPi"
+FEED = "/rpi-imager/rpi-imager-octopi.json"
+NIGHTLY = {"armhf": f"{ROOT}/nightly", "arm64": f"{ROOT}/nightly-arm64"}
+DEVICES = {
+    "arm64": ["pi3-64bit", "pi4-64bit", "pi5-64bit"],
+    "armhf": ["pi1-32bit", "pi2-32bit", "pi3-32bit", "pi3-64bit",
+              "pi4-32bit", "pi5-32bit", "pi5-64bit"],
+}
+
+
+def digest(path, algorithm):
+    with path.open("rb") as file:
+        return hashlib.file_digest(file, algorithm).hexdigest()
+
+
+def write_json(path, value):
+    path.write_text(json.dumps(value, indent=2) + "\n")
+
+
+class Sftp:
+    def __init__(self, work):
+        import paramiko
+
+        password = os.environ.get("UNOFFICIALPI_SFTP_PASSWORD")
+        private_key = os.environ.get("UNOFFICIALPI_SFTP_KEY")
+        if bool(password) == bool(private_key):
+            raise ValueError("Configure exactly one SFTP credential: password or private key")
+        credentials = {"password": password}
+        if private_key:
+            key = work / "key"
+            key.touch(mode=0o600)
+            key.write_text(private_key.strip() + "\n")
+            credentials = {"key_filename": str(key)}
+        known = work / "known_hosts"
+        known.write_text(os.environ["UNOFFICIALPI_SFTP_KNOWN_HOSTS"].strip() + "\n")
+        self.ssh = paramiko.SSHClient()
+        self.ssh.load_host_keys(str(known))
+        self.ssh.set_missing_host_key_policy(paramiko.RejectPolicy())
+        self.ssh.connect(
+            os.environ["UNOFFICIALPI_SFTP_HOST"], username=os.environ["UNOFFICIALPI_SFTP_USER"],
+            timeout=30, banner_timeout=30, auth_timeout=30, allow_agent=False,
+            look_for_keys=False, **credentials,
+        )
+        self.ssh.get_transport().set_keepalive(30)
+        self.client = self.ssh.open_sftp()
+        self.client.get_channel().settimeout(120)
+
+    def close(self):
+        self.ssh.close()
+
+    def get_feed(self, path):
+        self.client.get(FEED, str(path))
+        return json.loads(path.read_text())
+
+    def upload(self, path, destination, token):
+        # Stage in the destination directory so the final rename is atomic.
+        folder, name = destination.rsplit("/", 1)
+        temporary = f"{folder}/.{name}.{token}.tmp"
+        self.client.put(str(path), temporary)
+        self.client.posix_rename(temporary, destination)
+
+
+def check_public(entry):
+    with urlopen(entry["url"], timeout=120) as response:
+        if response.status != 200 or response.geturl() != entry["url"]:
+            raise ValueError(f"Unexpected response for {entry['url']}")
+        if int(response.headers["Content-Length"]) != entry["image_download_size"]:
+            raise ValueError(f"Public size mismatch for {entry['url']}")
+        if hashlib.file_digest(response, "sha256").hexdigest() != entry["image_download_sha256"]:
+            raise ValueError(f"Public checksum mismatch for {entry['url']}")
+
+
+def prepare(channel, artifacts, work, today, env):
+    entries, uploads = [], []
+    token = f"{env['OCTOPI_RUN_ID']}-{env['OCTOPI_RUN_ATTEMPT']}"
+    if not re.fullmatch(r"\d+-\d+", token):
+        raise ValueError("Invalid workflow run ID")
+    custompios = None
+    version = None
+    for arch, devices in DEVICES.items():
+        source = artifacts / f"octopi-publish-{arch}"
+        manifest = json.loads((source / "provenance.json").read_text())
+        if (manifest["architecture"] != arch or manifest["octopi_sha"] != env["OCTOPI_SHA"]
+                or manifest["run_id"] != env["OCTOPI_RUN_ID"]
+                or manifest["run_attempt"] != env["OCTOPI_RUN_ATTEMPT"]):
+            raise ValueError(f"{arch} artifact does not belong to this build attempt")
+        if custompios is not None and manifest["custompios_sha"] != custompios:
+            raise ValueError("The artifacts used different CustomPiOS commits")
+        custompios = manifest["custompios_sha"]
+        if version is not None and manifest["version"] != version:
+            raise ValueError("The artifacts used different OctoPi versions")
+        version = manifest["version"]
+
+        archive_name = manifest["archive"]
+        if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]*\.zip", archive_name):
+            raise ValueError(f"Invalid archive name: {archive_name}")
+        archive = source / archive_name
+        entry = manifest["entry"]
+        if (archive.stat().st_size != entry["image_download_size"]
+                or digest(archive, "sha256") != entry["image_download_sha256"]):
+            raise ValueError(f"Invalid archive: {archive}")
+
+        folder = NIGHTLY[arch] if channel == "nightly" else ROOT
+        if channel == "rc":
+            folder += "/rcs"
+        prefix = "" if channel == "stable" else f"{today}_"
+        name = f"{prefix}{archive.stem}-gha-{token}-{arch}.zip"
+        label = {"nightly": "Nightly", "rc": "RC", "stable": "Stable"}[channel]
+        bits = " 64-bit" if arch == "arm64" else ""
+        entry = dict(entry, url=f"{WEB}{folder}/{name}", release_date=today,
+                     devices=devices, name=f"OctoPi version {manifest['version']}{bits} ({label})")
+        entries.append(entry)
+        uploads.append((archive, f"{folder}/{name}"))
+        output = work / arch
+        output.mkdir()
+        md5 = output / f"{name}.md5"
+        md5.write_text(f"{digest(archive, 'md5')}  {name}\n")
+        uploads.append((md5, f"{folder}/{md5.name}"))
+        snippet = output / (f"{today}_rpi-imager-snipplet.json" if channel == "nightly"
+                            else f"{name[:-4]}_rpi-imager-snipplet.json")
+        write_json(snippet, dict(entry, url=name.removeprefix(prefix)))
+        uploads.append((snippet, f"{folder}/{snippet.name}"))
+        uploads.append((source / "provenance.json", f"{folder}/{name}.provenance.json"))
+        sidecar = source / f"ffmpeg-hls-{'arm' if arch == 'armhf' else 'aarch64'}.tar.gz"
+        if sidecar.is_file():
+            uploads.append((sidecar, f"{folder}/{prefix}{sidecar.name}"))
+    return token, entries, uploads
+
+
+def update_feed(previous, channel, entries):
+    folders = {"stable": {ROOT}, "rc": {f"{ROOT}/rcs"}, "nightly": set(NIGHTLY.values())}
+    current_urls = {entry["url"] for entry in entries}
+    keep, prior_nightlies = [], []
+    retained = set()
+    for entry in previous["os_list"]:
+        path = urlsplit(entry["url"]).path
+        folder, name = path.rsplit("/", 1)
+        if folder not in folders[channel]:
+            keep.append(entry)
+        # Keep one previously verified nightly per architecture. Do not carry
+        # the unverified Jenkins entries into the new nightly feed.
+        elif (channel == "nightly" and folder not in retained
+              and entry["url"] not in current_urls
+              and re.search(r"-gha-\d+-\d+-arm(?:hf|64)\.zip$", name)):
+            prior_nightlies.append(entry)
+            retained.add(folder)
+    if channel == "nightly":
+        return dict(previous, os_list=keep + entries + prior_nightlies)
+    return dict(previous, os_list=entries + keep)
+
+
+def publish(sftp, token, entries, uploads, feed):
+    for path, destination in uploads:
+        sftp.upload(path, destination, token)
+    for entry in entries:
+        check_public(entry)
+    sftp.upload(feed, FEED, token)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("channel", choices=["nightly", "rc", "stable"])
+    parser.add_argument("--preview", action="store_true")
+    args = parser.parse_args()
+    today = datetime.now(timezone.utc).date().isoformat()
+    with tempfile.TemporaryDirectory() as directory:
+        work = Path(directory)
+        token, entries, uploads = prepare(args.channel, Path("artifacts"), work, today, os.environ)
+        if args.preview:
+            with urlopen(WEB + FEED, timeout=30) as response:
+                previous = json.load(response)
+            output = Path("preview")
+            output.mkdir()
+            write_json(output / "uploads.json", [destination for _, destination in uploads] + [FEED])
+            write_json(output / Path(FEED).name, update_feed(previous, args.channel, entries))
+        else:
+            sftp = Sftp(work)
+            try:
+                previous = sftp.get_feed(work / "previous-feed.json")
+                if is_published(previous, int(os.environ["OCTOPI_RUN_ID"]), args.channel):
+                    print("Already published; no upload.")
+                    return
+                feed = work / Path(FEED).name
+                write_json(feed, update_feed(previous, args.channel, entries))
+                publish(sftp, token, entries, uploads, feed)
+            finally:
+                sftp.close()
+
+
+if __name__ == "__main__":
+    main()
