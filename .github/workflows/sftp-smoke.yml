@@ -1,0 +1,33 @@
+name: SFTP smoke test
+
+on:
+  workflow_dispatch:
+    inputs:
+      path:
+        description: Existing, unpublished test file path on unofficialpi.org
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    environment: unofficialpi-smoke
+    concurrency:
+      group: unofficialpi-octopi
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v5
+      - run: uv run --with 'paramiko==3.5.1' scripts/sftp-smoke.py "$PATH_TO_TEST"
+        env:
+          PATH_TO_TEST: ${{ inputs.path }}
+          UNOFFICIALPI_SFTP_HOST: ${{ vars.UNOFFICIALPI_SFTP_HOST }}
+          UNOFFICIALPI_SFTP_USER: ${{ vars.UNOFFICIALPI_SFTP_USER }}
+          UNOFFICIALPI_SFTP_KEY: ${{ secrets.UNOFFICIALPI_SFTP_KEY }}
+          UNOFFICIALPI_SFTP_PASSWORD: ${{ secrets.UNOFFICIALPI_SFTP_PASSWORD }}
+          UNOFFICIALPI_SFTP_KNOWN_HOSTS: ${{ secrets.UNOFFICIALPI_SFTP_KNOWN_HOSTS }}

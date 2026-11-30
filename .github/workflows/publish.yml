@@ -64,7 +64,7 @@ jobs:
           github-token: ${{ secrets.OCTOPI_ACTIONS_READ_TOKEN || github.token }}
           pattern: octopi-publish-*
           path: artifacts
-      - run: python3 scripts/publish-unofficialpi.py "$CHANNEL" --preview
+      - run: python3 scripts/publish_unofficialpi.py "$CHANNEL" --preview
         env:
           CHANNEL: ${{ inputs.channel }}
           OCTOPI_RUN_ID: ${{ needs.source.outputs.run_id }}
@@ -100,7 +100,7 @@ jobs:
           pattern: octopi-publish-*
           path: artifacts
       - uses: astral-sh/setup-uv@v5
-      - run: uv run --with 'paramiko==3.5.1' scripts/publish-unofficialpi.py "$CHANNEL"
+      - run: uv run --with 'paramiko==3.5.1' scripts/publish_unofficialpi.py "$CHANNEL"
         env:
           CHANNEL: ${{ inputs.channel || 'nightly' }}
           OCTOPI_RUN_ID: ${{ needs.source.outputs.run_id }}

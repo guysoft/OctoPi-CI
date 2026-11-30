@@ -5,7 +5,7 @@ from unittest.mock import Mock
 import pytest
 
 
-spec = importlib.util.spec_from_file_location("publish", "scripts/publish-unofficialpi.py")
+spec = importlib.util.spec_from_file_location("publish", "scripts/publish_unofficialpi.py")
 publisher = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(publisher)
 ENV = {"OCTOPI_RUN_ID": "42", "OCTOPI_RUN_ATTEMPT": "1", "OCTOPI_SHA": "octopi"}

@@ -12,6 +12,14 @@ artifacts. The preview reads the public Raspberry Pi Imager feed over HTTPS and
 produces an `unofficialpi-preview` artifact. It never connects to SFTP.
 Run `46250177972` is the original pre-merge test build (while artifacts last).
 
+## SFTP smoke test
+
+Run **SFTP smoke test** from Actions with an existing, unpublished test path,
+for example `/Distros/OctoPi/octopi-ci-smoke`. It writes a small `.txt` through
+the same atomic-rename path the publisher uses, then verifies it over HTTPS.
+It refuses paths outside `/Distros/`, anything under `nightly`, `nightly-arm64`,
+or `/rpi-imager/`, and any image or feed file extension.
+
 If the built-in token cannot download across repositories, set
 `OCTOPI_ACTIONS_READ_TOKEN` to a fine-grained token with **Actions: read** access
 to `guysoft/OctoPi` only. No token is needed in the OctoPi workflow.
