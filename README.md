@@ -66,6 +66,11 @@ and moves roughly 2.8 GB each way, so delete the scratch directory afterwards.
 | RC | `/Distros/OctoPi/rcs/` |
 | Stable | `/Distros/OctoPi/` |
 
+After a successful publish, the cleanup step removes `-gha-` ZIPs and sidecars
+that are neither in the live feed nor newer than 7 days, and rehearsal uploads
+older than 1 day. It never touches Jenkins-era files, stable images, or anything
+the feed references, and it is non-fatal.
+
 Both public ZIPs must match their SHA-256 checksums before the publisher
 atomically replaces `/rpi-imager/rpi-imager-octopi.json`. The nightly feed keeps
 stable and RC entries and one previous Actions nightly per architecture. HTTPS
