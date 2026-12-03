@@ -87,7 +87,7 @@ def check_public(entry):
             raise ValueError(f"Public checksum mismatch for {entry['url']}")
 
 
-def prepare(channel, artifacts, work, today, env):
+def prepare(channel, artifacts, work, today, env, rehearsal=False):
     entries, uploads = [], []
     token = f"{env['OCTOPI_RUN_ID']}-{env['OCTOPI_RUN_ATTEMPT']}"
     if not re.fullmatch(r"\d+-\d+", token):
@@ -117,9 +117,12 @@ def prepare(channel, artifacts, work, today, env):
                 or digest(archive, "sha256") != entry["image_download_sha256"]):
             raise ValueError(f"Invalid archive: {archive}")
 
-        folder = NIGHTLY[arch] if channel == "nightly" else ROOT
-        if channel == "rc":
-            folder += "/rcs"
+        if rehearsal:
+            folder = f"{ROOT}/octopi-ci-rehearsal/{token}"
+        else:
+            folder = NIGHTLY[arch] if channel == "nightly" else ROOT
+            if channel == "rc":
+                folder += "/rcs"
         prefix = "" if channel == "stable" else f"{today}_"
         name = f"{prefix}{archive.stem}-gha-{token}-{arch}.zip"
         label = {"nightly": "Nightly", "rc": "RC", "stable": "Stable"}[channel]
@@ -133,7 +136,8 @@ def prepare(channel, artifacts, work, today, env):
         md5 = output / f"{name}.md5"
         md5.write_text(f"{digest(archive, 'md5')}  {name}\n")
         uploads.append((md5, f"{folder}/{md5.name}"))
-        snippet = output / (f"{today}_rpi-imager-snipplet.json" if channel == "nightly"
+        snippet = output / (f"{today}_{arch}_rpi-imager-snipplet.json" if rehearsal else
+                            f"{today}_rpi-imager-snipplet.json" if channel == "nightly"
                             else f"{name[:-4]}_rpi-imager-snipplet.json")
         write_json(snippet, dict(entry, url=name.removeprefix(prefix)))
         uploads.append((snippet, f"{folder}/{snippet.name}"))
@@ -166,23 +170,27 @@ def update_feed(previous, channel, entries):
     return dict(previous, os_list=entries + keep)
 
 
-def publish(sftp, token, entries, uploads, feed):
+def publish(sftp, token, entries, uploads, feed=None):
     for path, destination in uploads:
         sftp.upload(path, destination, token)
     for entry in entries:
         check_public(entry)
-    sftp.upload(feed, FEED, token)
+    if feed is not None:
+        sftp.upload(feed, FEED, token)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("channel", choices=["nightly", "rc", "stable"])
     parser.add_argument("--preview", action="store_true")
+    parser.add_argument("--rehearsal", action="store_true",
+                        help="Upload to a scratch directory and never touch the live feed")
     args = parser.parse_args()
     today = datetime.now(timezone.utc).date().isoformat()
     with tempfile.TemporaryDirectory() as directory:
         work = Path(directory)
-        token, entries, uploads = prepare(args.channel, Path("artifacts"), work, today, os.environ)
+        token, entries, uploads = prepare(
+            args.channel, Path("artifacts"), work, today, os.environ, args.rehearsal)
         if args.preview:
             with urlopen(WEB + FEED, timeout=30) as response:
                 previous = json.load(response)
@@ -190,6 +198,17 @@ def main():
             output.mkdir()
             write_json(output / "uploads.json", [destination for _, destination in uploads] + [FEED])
             write_json(output / Path(FEED).name, update_feed(previous, args.channel, entries))
+        elif args.rehearsal:
+            sftp = Sftp(work)
+            try:
+                publish(sftp, token, entries, uploads)
+            finally:
+                sftp.close()
+            output = Path("preview")
+            output.mkdir(exist_ok=True)
+            write_json(output / Path(FEED).name, {"os_list": entries})
+            write_json(output / "uploads.json", [destination for _, destination in uploads])
+            print("Rehearsal complete; live feed untouched.")
         else:
             sftp = Sftp(work)
             try:

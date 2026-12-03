@@ -102,3 +102,25 @@ def test_feed_switch_happens_only_after_verification(fail, monkeypatch, tmp_path
     else:
         publisher.publish(*args)
         assert calls == ["/test.zip", entry["url"], publisher.FEED]
+
+
+def test_rehearsal_uses_scratch_and_skips_live_paths(artifacts, tmp_path):
+    token, entries, uploads = publisher.prepare(
+        "nightly", artifacts, tmp_path, "2026-11-29", ENV, rehearsal=True)
+    assert token == "42-1"
+    for entry in entries:
+        assert entry["url"].startswith(f"{publisher.WEB}{publisher.ROOT}/octopi-ci-rehearsal/42-1/")
+    destinations = [destination for _, destination in uploads]
+    assert not any("/nightly" in destination for destination in destinations)
+    assert all("/octopi-ci-rehearsal/42-1/" in destination for destination in destinations)
+
+
+def test_rehearsal_publish_never_writes_the_feed(monkeypatch, tmp_path):
+    calls = []
+    archive = tmp_path / "test.zip"
+    entry = {"url": "https://unofficialpi.org/Distros/OctoPi/octopi-ci-rehearsal/42-1/test.zip"}
+    server = Mock(upload=lambda path, destination, token: calls.append(destination))
+    monkeypatch.setattr(publisher, "check_public", lambda entry: calls.append(entry["url"]))
+    publisher.publish(server, "42-1", [entry], [(archive, "/scratch/test.zip")])
+    assert calls == ["/scratch/test.zip", entry["url"]]
+    assert publisher.FEED not in calls

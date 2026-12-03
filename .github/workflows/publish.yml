@@ -18,6 +18,10 @@ on:
         description: Write to unofficialpi.org (otherwise preview only)
         type: boolean
         default: false
+      rehearsal:
+        description: Full-size upload to a scratch directory, never the live feed
+        type: boolean
+        default: false
 
 permissions:
   actions: read
@@ -42,12 +46,14 @@ jobs:
           args=("$CHANNEL")
           if [[ -n "$RUN_ID" ]]; then args+=(--run-id "$RUN_ID"); fi
           if [[ "$LIVE" == "true" ]]; then args+=(--live); fi
+          if [[ "$REHEARSAL" == "true" ]]; then args+=(--rehearsal); fi
           python3 scripts/select_run.py "${args[@]}"
         env:
           GH_TOKEN: ${{ secrets.OCTOPI_ACTIONS_READ_TOKEN || github.token }}
           RUN_ID: ${{ inputs.run_id }}
           CHANNEL: ${{ inputs.channel || 'nightly' }}
           LIVE: ${{ github.event_name == 'schedule' || inputs.publish }}
+          REHEARSAL: ${{ inputs.rehearsal }}
 
   preview:
     if: github.event_name == 'workflow_dispatch' && !inputs.publish
@@ -80,7 +86,8 @@ jobs:
     if: >-
       github.ref == 'refs/heads/main' && needs.source.outputs.run_id != '' &&
       (github.event_name == 'schedule' ||
-       (inputs.publish && vars.UNOFFICIALPI_MANUAL_PUBLISH_ENABLED == 'true'))
+       (inputs.publish && vars.UNOFFICIALPI_MANUAL_PUBLISH_ENABLED == 'true') ||
+       (inputs.rehearsal && vars.UNOFFICIALPI_REHEARSAL_ENABLED == 'true'))
     needs: source
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -100,8 +107,9 @@ jobs:
           pattern: octopi-publish-*
           path: artifacts
       - uses: astral-sh/setup-uv@v5
-      - run: uv run --with 'paramiko==3.5.1' scripts/publish_unofficialpi.py "$CHANNEL"
+      - run: uv run --with 'paramiko==3.5.1' scripts/publish_unofficialpi.py "$CHANNEL" $REHEARSAL_FLAG
         env:
+          REHEARSAL_FLAG: ${{ inputs.rehearsal && '--rehearsal' || '' }}
           CHANNEL: ${{ inputs.channel || 'nightly' }}
           OCTOPI_RUN_ID: ${{ needs.source.outputs.run_id }}
           OCTOPI_RUN_ATTEMPT: ${{ needs.source.outputs.attempt }}
@@ -111,3 +119,9 @@ jobs:
           UNOFFICIALPI_SFTP_KEY: ${{ secrets.UNOFFICIALPI_SFTP_KEY }}
           UNOFFICIALPI_SFTP_PASSWORD: ${{ secrets.UNOFFICIALPI_SFTP_PASSWORD }}
           UNOFFICIALPI_SFTP_KNOWN_HOSTS: ${{ secrets.UNOFFICIALPI_SFTP_KNOWN_HOSTS }}
+      - uses: actions/upload-artifact@v4
+        if: inputs.rehearsal
+        with:
+          name: rehearsal-feed
+          path: preview/
+          if-no-files-found: error

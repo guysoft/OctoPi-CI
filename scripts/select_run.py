@@ -53,6 +53,7 @@ def main():
     parser.add_argument("channel", choices=["nightly", "rc", "stable"])
     parser.add_argument("--run-id", type=int)
     parser.add_argument("--live", action="store_true")
+    parser.add_argument("--rehearsal", action="store_true")
     args = parser.parse_args()
     if args.run_id:
         run = api(f"actions/runs/{args.run_id}")
@@ -67,8 +68,12 @@ def main():
             print("No recent successful scheduled OctoPi build; no upload.")
             return
         run = runs[0]
-    check_run(run, args.channel, args.live)
-    if args.live:
+    if args.rehearsal:
+        check_run(run, args.channel, live=False)
+        print("Rehearsal: any green Build Image run is allowed")
+    else:
+        check_run(run, args.channel, args.live)
+    if args.live and not args.rehearsal:
         with urlopen(FEED_URL, timeout=30) as response:
             if is_published(json.load(response), run["id"], args.channel):
                 print("This build or a newer one is already published; no upload.")

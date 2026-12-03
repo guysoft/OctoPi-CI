@@ -24,6 +24,16 @@ If the built-in token cannot download across repositories, set
 `OCTOPI_ACTIONS_READ_TOKEN` to a fine-grained token with **Actions: read** access
 to `guysoft/OctoPi` only. No token is needed in the OctoPi workflow.
 
+## Full-size rehearsal
+
+Dispatch **Publish OctoPi** with a run ID, `rehearsal` checked, and `publish`
+unchecked. It downloads both real ZIPs, uploads them to
+`/Distros/OctoPi/octopi-ci-rehearsal/<run>-<attempt>/`, verifies both over
+public HTTPS, and emits the feed it would have written as the
+`rehearsal-feed` artifact. The live feed and nightly directories are never
+touched. It requires repository variable `UNOFFICIALPI_REHEARSAL_ENABLED=true`
+and moves roughly 2.8 GB each way, so delete the scratch directory afterwards.
+
 ## Live cutover
 
 1. All publishing jobs use the single `unofficialpi` environment. Keep it
