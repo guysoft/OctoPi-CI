@@ -65,6 +65,15 @@ class Sftp:
     def close(self):
         self.ssh.close()
 
+    def ensure_dir(self, path):
+        current = ""
+        for part in [p for p in path.split("/") if p]:
+            current += "/" + part
+            try:
+                self.client.stat(current)
+            except IOError:
+                self.client.mkdir(current)
+
     def get_feed(self, path):
         self.client.get(FEED, str(path))
         return json.loads(path.read_text())
@@ -72,6 +81,7 @@ class Sftp:
     def upload(self, path, destination, token):
         # Stage in the destination directory so the final rename is atomic.
         folder, name = destination.rsplit("/", 1)
+        self.ensure_dir(folder)
         temporary = f"{folder}/.{name}.{token}.tmp"
         self.client.put(str(path), temporary)
         self.client.posix_rename(temporary, destination)

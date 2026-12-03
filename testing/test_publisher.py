@@ -124,3 +124,28 @@ def test_rehearsal_publish_never_writes_the_feed(monkeypatch, tmp_path):
     publisher.publish(server, "42-1", [entry], [(archive, "/scratch/test.zip")])
     assert calls == ["/scratch/test.zip", entry["url"]]
     assert publisher.FEED not in calls
+
+
+class FakeClient:
+    def __init__(self, existing):
+        self.existing = set(existing)
+        self.created = []
+
+    def stat(self, path):
+        if path not in self.existing:
+            raise IOError(2, "No such file")
+
+    def mkdir(self, path):
+        self.created.append(path)
+        self.existing.add(path)
+
+
+def test_upload_creates_missing_directories(tmp_path):
+    server = publisher.Sftp.__new__(publisher.Sftp)
+    server.client = FakeClient({"/Distros", "/Distros/OctoPi"})
+    local = tmp_path / "file.zip"
+    local.write_bytes(b"x")
+    server.client.put = lambda source, target: None
+    server.client.posix_rename = lambda source, target: None
+    server.upload(local, "/Distros/OctoPi/octopi-ci-rehearsal/42-1/file.zip", "42-1")
+    assert server.client.created == ["/Distros/OctoPi/octopi-ci-rehearsal", "/Distros/OctoPi/octopi-ci-rehearsal/42-1"]
