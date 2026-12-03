@@ -54,10 +54,12 @@ and moves roughly 2.8 GB each way, so delete the scratch directory afterwards.
    run ID (any green `devel` build, not just a scheduled one). Feature branch builds can only preview. RC and stable
    require a successful OctoPi tag build and explicit manual approval.
 5. Check both downloads in Raspberry Pi Imager, then set repository variable
-   `UNOFFICIALPI_PUBLISH_ENABLED=true`. Discovery runs at 04:35, 06:35, 08:35,
-   and 10:35 UTC to allow for delayed builds. It publishes the newest successful
-   scheduled build only once. It skips if the latest build failed, is still
-   running, is more than 30 hours old, or is already published.
+   `UNOFFICIALPI_PUBLISH_ENABLED=true`.
+6. Publishing is event driven: a scheduled OctoPi `devel` build that passes
+   dispatches `octopi-build` here and publishes immediately. OctoPi needs secret
+   `OCTOPI_CI_DISPATCH_TOKEN` (fine-grained token, **Contents: write** on this
+   repository). If the dispatch is lost, the daily 08:35 UTC sweep publishes the
+   newest successful scheduled build instead; reruns are no-ops once published.
 
 | Channel | `unofficialpi.org` directory |
 | --- | --- |

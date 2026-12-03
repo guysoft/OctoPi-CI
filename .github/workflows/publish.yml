@@ -1,9 +1,12 @@
 name: Publish OctoPi
 
 on:
+  # OctoPi dispatches this the moment its scheduled build passes.
+  repository_dispatch:
+    types: [octopi-build]
   schedule:
-    # Retry discovery after delayed OctoPi builds without re-uploading a run.
-    - cron: '35 4,6,8,10 * * *'
+    # Safety net if a dispatch is lost; reruns are no-ops once published.
+    - cron: '35 8 * * *'
   workflow_dispatch:
     inputs:
       run_id:
@@ -31,7 +34,9 @@ jobs:
   source:
     if: >-
       github.repository == 'guysoft/OctoPi-CI' &&
-      (github.event_name == 'workflow_dispatch' || vars.UNOFFICIALPI_PUBLISH_ENABLED == 'true')
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'repository_dispatch' && vars.UNOFFICIALPI_PUBLISH_ENABLED == 'true') ||
+       (github.event_name == 'schedule' && vars.UNOFFICIALPI_PUBLISH_ENABLED == 'true'))
     runs-on: ubuntu-latest
     outputs:
       run_id: ${{ steps.source.outputs.run_id }}
@@ -50,7 +55,7 @@ jobs:
           python3 scripts/select_run.py "${args[@]}"
         env:
           GH_TOKEN: ${{ secrets.OCTOPI_ACTIONS_READ_TOKEN || github.token }}
-          RUN_ID: ${{ inputs.run_id }}
+          RUN_ID: ${{ github.event.client_payload.run_id || inputs.run_id }}
           CHANNEL: ${{ inputs.channel || 'nightly' }}
           LIVE: ${{ github.event_name == 'schedule' || inputs.publish }}
           REHEARSAL: ${{ inputs.rehearsal }}
@@ -85,7 +90,7 @@ jobs:
   publish:
     if: >-
       github.ref == 'refs/heads/main' && needs.source.outputs.run_id != '' &&
-      (github.event_name == 'schedule' ||
+      (github.event_name == 'schedule' || github.event_name == 'repository_dispatch' ||
        (inputs.publish && vars.UNOFFICIALPI_MANUAL_PUBLISH_ENABLED == 'true') ||
        (inputs.rehearsal && vars.UNOFFICIALPI_REHEARSAL_ENABLED == 'true'))
     needs: source
