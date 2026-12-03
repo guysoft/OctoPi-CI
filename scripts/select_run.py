@@ -28,8 +28,8 @@ def check_run(run, channel, live):
     if not live:
         return
     if channel == "nightly":
-        if run["event"] != "schedule" or run["head_branch"] != "devel":
-            raise ValueError("Live nightly requires a scheduled OctoPi devel run")
+        if run["head_branch"] != "devel" or run["event"] == "pull_request":
+            raise ValueError("Live nightly requires a successful OctoPi devel build")
     else:
         if run["event"] != "push":
             raise ValueError("Live RC and stable require a tag push build")

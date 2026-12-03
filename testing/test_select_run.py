@@ -12,11 +12,16 @@ def run():
     }
 
 
-def test_live_nightly_accepts_only_scheduled_devel(run):
+def test_live_nightly_accepts_devel_builds_only(run):
     select_run.check_run(run, "nightly", live=True)
-    run.update(event="push", head_branch="feature/example")
+    run.update(event="push")
+    select_run.check_run(run, "nightly", live=True)
+    run.update(head_branch="feature/example")
     select_run.check_run(run, "nightly", live=False)
-    with pytest.raises(ValueError, match="scheduled OctoPi devel"):
+    with pytest.raises(ValueError, match="successful OctoPi devel build"):
+        select_run.check_run(run, "nightly", live=True)
+    run.update(head_branch="devel", event="pull_request")
+    with pytest.raises(ValueError, match="successful OctoPi devel build"):
         select_run.check_run(run, "nightly", live=True)
 
 

@@ -40,8 +40,8 @@ to `guysoft/OctoPi` only. No token is needed in the OctoPi workflow.
    Pause `OctoPi - Both` in Jenkins and drain any OctoPi publish or feed jobs.
    Keep the shared Jenkins pipelines for other distros.
 4. Set repository variable `UNOFFICIALPI_MANUAL_PUBLISH_ENABLED=true` and
-   dispatch an approved nightly publish using a successful **scheduled**
-   OctoPi `devel` run ID. Feature branch builds can only preview. RC and stable
+   dispatch an approved nightly publish using a successful OctoPi `devel`
+   run ID (any green `devel` build, not just a scheduled one). Feature branch builds can only preview. RC and stable
    require a successful OctoPi tag build and explicit manual approval.
 5. Check both downloads in Raspberry Pi Imager, then set repository variable
    `UNOFFICIALPI_PUBLISH_ENABLED=true`. Discovery runs at 04:35, 06:35, 08:35,
