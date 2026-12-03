@@ -14,7 +14,7 @@ permissions:
 jobs:
   smoke:
     runs-on: ubuntu-latest
-    environment: unofficialpi-smoke
+    environment: unofficialpi
     concurrency:
       group: unofficialpi-octopi
       cancel-in-progress: false

@@ -26,15 +26,16 @@ to `guysoft/OctoPi` only. No token is needed in the OctoPi workflow.
 
 ## Live cutover
 
-1. Create `unofficialpi-nightly`, `unofficialpi-rc`, and `unofficialpi-stable`
-   environments as needed. Restrict them to `main`; require approval for RC
-   and stable, and for the first nightly rehearsal.
-2. In each environment, set variables `UNOFFICIALPI_SFTP_HOST` and
+1. All publishing jobs use the single `unofficialpi` environment. Keep it
+   available to `main` **and to release tags**; do not restrict it to `main`
+   only, or RC and stable publishes from tags will be blocked. Add required
+   reviewers if you want a manual gate on every publish.
+2. In `unofficialpi`, set variables `UNOFFICIALPI_SFTP_HOST` and
    `UNOFFICIALPI_SFTP_USER`. Set secrets `UNOFFICIALPI_SFTP_KNOWN_HOSTS` (a
    verified OpenSSH known_hosts entry) and exactly one of
    `UNOFFICIALPI_SFTP_PASSWORD` (accepts the existing Jenkins credential)
    or `UNOFFICIALPI_SFTP_KEY` (an unencrypted SSH private key).
-   Verify write access and atomic replacement on the host before cutover.
+   Confirm with the SFTP smoke test before cutover.
 3. After OctoPi emits the publish artifacts on `devel`, back up the live feed.
    Pause `OctoPi - Both` in Jenkins and drain any OctoPi publish or feed jobs.
    Keep the shared Jenkins pipelines for other distros.
