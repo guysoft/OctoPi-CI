@@ -124,8 +124,32 @@ jobs:
           UNOFFICIALPI_SFTP_KEY: ${{ secrets.UNOFFICIALPI_SFTP_KEY }}
           UNOFFICIALPI_SFTP_PASSWORD: ${{ secrets.UNOFFICIALPI_SFTP_PASSWORD }}
           UNOFFICIALPI_SFTP_KNOWN_HOSTS: ${{ secrets.UNOFFICIALPI_SFTP_KNOWN_HOSTS }}
+      - uses: actions/upload-artifact@v4
+        if: inputs.rehearsal
+        with:
+          name: rehearsal-feed
+          path: preview/
+          if-no-files-found: error
+
+  cleanup:
+    # Runs even when nothing is published, so old files do not accumulate.
+    if: >-
+      github.ref == 'refs/heads/main' && !inputs.rehearsal &&
+      (github.event_name == 'schedule' ||
+       (github.event_name == 'workflow_dispatch' && inputs.publish))
+    needs: source
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: unofficialpi
+    concurrency:
+      group: unofficialpi-octopi
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v5
       - name: 🧹 Clean up superseded artifacts
-        if: success() && !inputs.rehearsal
         continue-on-error: true
         run: uv run --with 'paramiko==3.5.1' scripts/cleanup.py
         env:
@@ -134,9 +158,3 @@ jobs:
           UNOFFICIALPI_SFTP_KEY: ${{ secrets.UNOFFICIALPI_SFTP_KEY }}
           UNOFFICIALPI_SFTP_PASSWORD: ${{ secrets.UNOFFICIALPI_SFTP_PASSWORD }}
           UNOFFICIALPI_SFTP_KNOWN_HOSTS: ${{ secrets.UNOFFICIALPI_SFTP_KNOWN_HOSTS }}
-      - uses: actions/upload-artifact@v4
-        if: inputs.rehearsal
-        with:
-          name: rehearsal-feed
-          path: preview/
-          if-no-files-found: error
