@@ -32,10 +32,11 @@ def test_keeps_recent_and_foreign_files():
     assert not cleanup.stale("2026-12-03_rpi-imager-snipplet.json", OLD, NOW, KEEP, 7)
 
 
-def test_rehearsal_uses_its_own_pattern_and_age():
-    name = "2026-11-30_octopi-gha-5-1-armhf.zip"
-    assert cleanup.stale(name, OLD, NOW, KEEP, 1, rehearsal=True)
-    assert not cleanup.stale(name, NEW, NOW, KEEP, 1, rehearsal=True)
+def test_rehearsal_removes_any_stale_file():
+    for name in ["2026-11-30_arm64_rpi-imager-snipplet.json", "2026-11-30_ffmpeg-hls-arm.tar.gz"]:
+        assert cleanup.stale(name, OLD, NOW, KEEP, 1, rehearsal=True)
+        assert not cleanup.stale(name, NEW, NOW, KEEP, 1, rehearsal=True)
+    assert not cleanup.stale("listed.zip", OLD, NOW, {"listed.zip"}, 1, rehearsal=True)
 
 
 class FakeEntry:
@@ -55,6 +56,9 @@ class FakeClient:
 
     def remove(self, path):
         self.removed.append(path)
+
+    def rmdir(self, path):
+        self.removed.append(path + "/")
 
 
 def test_clean_folder_removes_only_stale_files():
@@ -79,3 +83,15 @@ def test_rehearsal_folders_lists_directories_only():
         ]
     })
     assert cleanup.rehearsal_folders(client) == [f"{cleanup.REHEARSAL}/46375315924-1"]
+
+
+def test_clean_folder_empties_rehearsal_directory():
+    client = FakeClient({
+        "/rehearsal/42-1": [
+            FakeEntry("2026-11-30_arm64_rpi-imager-snipplet.json", OLD),
+            FakeEntry("2026-11-30_ffmpeg-hls-arm.tar.gz", OLD),
+        ]
+    })
+    removed = cleanup.clean_folder(client, "/rehearsal/42-1", set(), NOW, 1, rehearsal=True)
+    assert len(removed) == 2
+    assert client.removed[-1] == "/rehearsal/42-1/"

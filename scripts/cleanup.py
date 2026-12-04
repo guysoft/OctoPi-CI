@@ -17,7 +17,6 @@ from publish_unofficialpi import FEED, NIGHTLY, ROOT, Sftp, WEB
 
 REHEARSAL = f"{ROOT}/octopi-ci-rehearsal"
 GH = re.compile(r"^(?:\d{4}-\d\d-\d\d_)?[^/]*-gha-\d+-\d+-arm(?:hf|64)\.zip(?:\.md5|\.provenance\.json)?$")
-REHEARSAL_FILE = re.compile(r"^\d{4}-\d\d-\d\d_[^/]*-gha-\d+-\d+-arm(?:hf|64)\.zip(?:\.md5|\.provenance\.json)?$")
 
 
 def referenced_names(feed):
@@ -27,8 +26,8 @@ def referenced_names(feed):
 def stale(name, mtime, now, keep, age_days, rehearsal=False):
     if name in keep:
         return False
-    pattern = REHEARSAL_FILE if rehearsal else GH
-    if not pattern.fullmatch(name):
+    # Rehearsal folders are pure scratch space, so age alone decides.
+    if not rehearsal and not GH.fullmatch(name):
         return False
     return (now - mtime).days >= age_days
 
@@ -46,6 +45,11 @@ def clean_folder(client, folder, keep, now, age_days, rehearsal=False):
                  now, keep, age_days, rehearsal):
             client.remove(f"{folder}/{entry.filename}")
             removed.append(f"{folder}/{entry.filename}")
+    if rehearsal:
+        try:
+            client.rmdir(folder)
+        except IOError:
+            pass
     return removed
 
 
