@@ -135,7 +135,7 @@ jobs:
     # Runs even when nothing is published, so old files do not accumulate.
     if: >-
       github.ref == 'refs/heads/main' && !inputs.rehearsal &&
-      (github.event_name == 'schedule' ||
+      (github.event_name == 'schedule' || github.event_name == 'repository_dispatch' ||
        (github.event_name == 'workflow_dispatch' && inputs.publish))
     needs: source
     runs-on: ubuntu-latest
