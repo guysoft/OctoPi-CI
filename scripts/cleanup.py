@@ -13,14 +13,16 @@ import re
 import stat
 from urllib.request import urlopen
 
-from publish_unofficialpi import FEED, NIGHTLY, ROOT, Sftp, WEB
+from build_set import BUILD_ID
+from publish_unofficialpi import FEED, LEPOTATO_NIGHTLY, NIGHTLY, ROOT, Sftp, WEB
 
 REHEARSAL = f"{ROOT}/octopi-ci-rehearsal"
-GH = re.compile(r"^(?:\d{4}-\d\d-\d\d_)?[^/]*-gha-\d+-\d+-arm(?:hf|64)\.zip(?:\.md5|\.provenance\.json)?$")
+GH = re.compile(rf"^[^/]*-(?:gha-\d+-\d+-arm(?:hf|64)|build-{BUILD_ID})\.zip(?:\.md5|\.provenance\.json)?$")
 
 
 def referenced_names(feed):
-    return {entry["url"].rsplit("/", 1)[-1] for entry in feed["os_list"]}
+    names = {entry["url"].rsplit("/", 1)[-1] for entry in feed["os_list"]}
+    return names | {name + suffix for name in names for suffix in (".md5", ".provenance.json")}
 
 
 def stale(name, mtime, now, keep, age_days, rehearsal=False):
@@ -74,7 +76,7 @@ def main():
     server = Sftp(Path("."))
     removed = []
     try:
-        for folder in NIGHTLY.values():
+        for folder in (*NIGHTLY.values(), LEPOTATO_NIGHTLY):
             removed += clean_folder(server.client, folder, keep, now, args.gha_days)
         for folder in rehearsal_folders(server.client):
             removed += clean_folder(server.client, folder, keep, now,
