@@ -4,6 +4,30 @@ OctoPi builds and tests images in [`guysoft/OctoPi`](https://github.com/guysoft/
 This repository downloads the tested ZIPs, checks their provenance, and publishes
 to `unofficialpi.org`. It never rebuilds images.
 
+## Release a tested nightly
+
+New nightlies contain three targets: Raspberry Pi armhf, Raspberry Pi arm64,
+and Le Potato (Debian 13, beta). The publish log prints a build ID of the form
+`<short OctoPi commit>-<digest prefix>`. The digest comes from the three ZIP
+SHA-256 hashes. The manifest is at `/Distros/OctoPi/nightly/build-<build-id>.json`.
+
+1. Select a green nightly and test its images, including a first boot on real
+   Le Potato hardware. The Raspberry Pi arm64 QEMU test does not cover this board.
+2. In **Promote OctoPi**, select `rc`, enter the nightly build ID as `source`,
+   and enter `rc1` (or the next RC number) as `candidate`. Preview first, then
+   rehearse in the scratch folder before publishing to `/Distros/OctoPi/rcs/`.
+3. Announce the RC with ZIP and MD5 links from
+   `/Distros/OctoPi/rcs/octopi-<version>-rc<N>.json`. If it needs a fix, choose
+   a new nightly and promote it to the next RC number.
+4. After approval, select `stable`, enter the published RC (e.g. `1.2.0-rc1`)
+   as `source`, and leave `candidate` blank. Preview, then publish.
+
+Promotion verifies all three source ZIPs and the public destination ZIPs before
+changing the Imager feed. Filenames change but the ZIP bytes and build ID stay
+the same, without a tag or rebuild. Once promoted, the RC is the stable source,
+even after nightly archives and Actions artifacts expire. The live and scratch
+modes use the existing `unofficialpi` environment and publishing switches.
+
 ## Preview without publishing
 
 Run **Publish OctoPi** from Actions with an OctoPi `Build Image` run ID and leave
@@ -37,8 +61,7 @@ and moves roughly 2.8 GB each way, so delete the scratch directory afterwards.
 ## Live cutover
 
 1. All publishing jobs use the single `unofficialpi` environment. Keep it
-   available to `main` **and to release tags**; do not restrict it to `main`
-   only, or RC and stable publishes from tags will be blocked. Add required
+   available to `main`. Add required
    reviewers if you want a manual gate on every publish.
 2. In `unofficialpi`, set variables `UNOFFICIALPI_SFTP_HOST` and
    `UNOFFICIALPI_SFTP_USER`. Set secrets `UNOFFICIALPI_SFTP_KNOWN_HOSTS` (a
@@ -51,8 +74,9 @@ and moves roughly 2.8 GB each way, so delete the scratch directory afterwards.
    Keep the shared Jenkins pipelines for other distros.
 4. Set repository variable `UNOFFICIALPI_MANUAL_PUBLISH_ENABLED=true` and
    dispatch an approved nightly publish using a successful OctoPi `devel`
-   run ID (any green `devel` build, not just a scheduled one). Feature branch builds can only preview. RC and stable
-   require a successful OctoPi tag build and explicit manual approval.
+   run ID (any green `devel` build, not just a scheduled one). Feature branch
+   builds can preview or rehearse. RC and stable use the manual promotion
+   workflow above.
 5. Check both downloads in Raspberry Pi Imager, then set repository variable
    `UNOFFICIALPI_PUBLISH_ENABLED=true`.
 6. Publishing is event driven: a scheduled OctoPi `devel` build that passes

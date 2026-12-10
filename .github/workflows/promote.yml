@@ -1,0 +1,67 @@
+name: Promote OctoPi
+
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: Destination channel
+        type: choice
+        options: [rc, stable]
+        required: true
+      source:
+        description: Nightly build ID (for RC) or published versioned RC (for stable)
+        type: string
+        required: true
+      candidate:
+        description: Candidate number (e.g. rc1); leave blank for stable
+        type: string
+      mode:
+        description: Preview, scratch upload, or live promotion
+        type: choice
+        options: [preview, rehearsal, publish]
+        default: preview
+
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    if: inputs.mode == 'preview'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 scripts/promote.py "$CHANNEL" "$SOURCE" --candidate "$CANDIDATE"
+        env:
+          CHANNEL: ${{ inputs.channel }}
+          SOURCE: ${{ inputs.source }}
+          CANDIDATE: ${{ inputs.candidate }}
+
+  promote:
+    if: >-
+      github.repository == 'guysoft/OctoPi-CI' && github.ref == 'refs/heads/main' &&
+      ((inputs.mode == 'publish' && vars.UNOFFICIALPI_MANUAL_PUBLISH_ENABLED == 'true') ||
+       (inputs.mode == 'rehearsal' && vars.UNOFFICIALPI_REHEARSAL_ENABLED == 'true'))
+    runs-on: ubuntu-latest
+    environment: unofficialpi
+    timeout-minutes: 90
+    concurrency:
+      group: unofficialpi-octopi
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v5
+      - run: uv run --with 'paramiko==3.5.1' scripts/promote.py "$CHANNEL" "$SOURCE" --candidate "$CANDIDATE" --mode "$MODE"
+        env:
+          CHANNEL: ${{ inputs.channel }}
+          SOURCE: ${{ inputs.source }}
+          CANDIDATE: ${{ inputs.candidate }}
+          MODE: ${{ inputs.mode }}
+          UNOFFICIALPI_SFTP_HOST: ${{ vars.UNOFFICIALPI_SFTP_HOST }}
+          UNOFFICIALPI_SFTP_USER: ${{ vars.UNOFFICIALPI_SFTP_USER }}
+          UNOFFICIALPI_SFTP_KEY: ${{ secrets.UNOFFICIALPI_SFTP_KEY }}
+          UNOFFICIALPI_SFTP_PASSWORD: ${{ secrets.UNOFFICIALPI_SFTP_PASSWORD }}
+          UNOFFICIALPI_SFTP_KNOWN_HOSTS: ${{ secrets.UNOFFICIALPI_SFTP_KNOWN_HOSTS }}

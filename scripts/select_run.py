@@ -42,6 +42,8 @@ def is_published(feed, run_id, channel):
     folder = {"nightly": r"nightly(?:-arm64)?/", "rc": r"rcs/", "stable": ""}[channel]
     pattern = rf"https://unofficialpi\.org/Distros/OctoPi/{folder}[^/]+-gha-(\d+)-\d+-arm(?:64|hf)\.zip"
     for entry in feed["os_list"]:
+        if channel == "nightly" and entry.get("octopi_build_run", 0) >= run_id:
+            return True
         match = re.fullmatch(pattern, entry["url"])
         if match and (int(match[1]) == run_id or (channel == "nightly" and int(match[1]) > run_id)):
             return True
