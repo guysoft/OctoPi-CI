@@ -21,7 +21,7 @@ def artifacts(tmp_path):
         archive.write_bytes(arch.encode())
         publisher.write_json(directory / "provenance.json", {
             "archive": archive.name, "architecture": arch, "version": "1.2.0",
-            "octopi_sha": "octopi", "custompios_sha": "custompios",
+            "octopi_sha": "octopi", "custompios_sha": "b" * 40,
             "run_id": "42", "run_attempt": "1",
             "entry": {
                 "image_download_sha256": publisher.digest(archive, "sha256"),
@@ -37,8 +37,10 @@ def artifacts(tmp_path):
     ("stable", [publisher.ROOT] * 2),
 ])
 def test_prepare(channel, folders, artifacts, tmp_path):
-    token, entries, uploads = publisher.prepare(channel, artifacts, tmp_path, "2026-11-29", ENV)
+    token, entries, feed_entries, uploads = publisher.prepare(
+        channel, artifacts, tmp_path, "2026-11-29", ENV)
     assert token == "42-1"
+    assert feed_entries == entries
     assert len({entry["url"] for entry in entries}) == 2
     for entry, folder in zip(entries, folders):
         assert entry["url"].startswith(f"{publisher.WEB}{folder}/")
@@ -75,6 +77,54 @@ def test_nightly_preserves_releases_and_drops_jenkins():
     assert publisher.update_feed(previous, "nightly", [new])["os_list"] == [stable, rc, new, good]
 
 
+THREE = {"armhf": "armhf", "arm64": "arm64", "lepotato": "arm64"}
+
+
+def three_target_artifacts(root):
+    for target, arch in THREE.items():
+        directory = root / f"octopi-publish-{target}"
+        directory.mkdir(parents=True, exist_ok=True)
+        suffix = "lepotato" if target == "lepotato" else "lite"
+        archive = f"octopi-trixie-{arch}-{suffix}-1.2.0.zip"
+        payload = target.encode()
+        (directory / archive).write_bytes(payload)
+        publisher.write_json(directory / "provenance.json", {
+            "target": target, "architecture": arch, "archive": archive, "version": "1.2.0",
+            "run_id": "42", "run_attempt": "1", "octopi_sha": "a" * 40,
+            "custompios_sha": "b" * 40,
+            "entry": {
+                "image_download_sha256": publisher.digest(directory / archive, "sha256"),
+                "image_download_size": len(payload),
+            },
+        })
+    return root
+
+
+def test_lepotato_is_published_but_stays_out_of_the_pi_feed(tmp_path):
+    artifacts = three_target_artifacts(tmp_path / "artifacts")
+    env = {**ENV, "OCTOPI_SHA": "a" * 40}
+    _, entries, feed_entries, uploads = publisher.prepare(
+        "nightly", artifacts, tmp_path, "2026-11-29", env)
+    # Every archive is still verified and uploaded.
+    assert len(entries) == 3
+    assert any("lepotato" in destination for _, destination in uploads)
+    # ...but the Raspberry Pi Imager feed only lists Raspberry Pi boards.
+    assert len(feed_entries) == 2
+    assert not any("lepotato" in entry["url"] for entry in feed_entries)
+
+
+def test_nightly_feed_drops_existing_lepotato_entries():
+    def entry(path):
+        return {"url": publisher.WEB + publisher.ROOT + path}
+
+    stable = entry("/stable.zip")
+    lepotato = entry("/debian_lepotato/nightly/previous-build-abc1234-def456789012.zip")
+    good = entry("/nightly/previous-gha-41-1-armhf.zip")
+    previous = {"os_list": [stable, lepotato, good]}
+    new = entry("/nightly/new-gha-42-1-arm64.zip")
+    assert publisher.update_feed(previous, "nightly", [new])["os_list"] == [stable, new, good]
+
+
 @pytest.mark.parametrize("fail", ["upload", "hash", None])
 def test_feed_switch_happens_only_after_verification(fail, monkeypatch, tmp_path):
     calls = []
@@ -105,7 +155,7 @@ def test_feed_switch_happens_only_after_verification(fail, monkeypatch, tmp_path
 
 
 def test_rehearsal_uses_scratch_and_skips_live_paths(artifacts, tmp_path):
-    token, entries, uploads = publisher.prepare(
+    token, entries, _, uploads = publisher.prepare(
         "nightly", artifacts, tmp_path, "2026-11-29", ENV, rehearsal=True)
     assert token == "42-1"
     for entry in entries:

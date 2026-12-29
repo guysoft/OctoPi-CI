@@ -97,7 +97,10 @@ def fetch_zip(entry, local):
 
 
 def update_feed(feed, manifest):
-    entries = [image["public_entry"] for image in manifest["images"].values()]
+    # Le Potato is not a Raspberry Pi board. Its archive stays downloadable at
+    # its promoted URL, but it must not appear in the Raspberry Pi Imager feed.
+    entries = [image["public_entry"] for target, image in manifest["images"].items()
+               if target != "lepotato"]
     channel = manifest["channel"]
     version = manifest["images"]["armhf"]["version"]
 
@@ -105,8 +108,8 @@ def update_feed(feed, manifest):
         path = urlsplit(entry["url"]).path
         folder, _, name = path.rpartition("/")
         if channel == "rc":
-            return folder != f"{ROOT}/rcs"
-        if folder == ROOT:
+            return folder not in (f"{ROOT}/rcs", LEPOTATO_NIGHTLY)
+        if folder in (ROOT, LEPOTATO_NIGHTLY):
             return False
         return not (folder == f"{ROOT}/rcs"
                     and re.search(rf"-{re.escape(version)}-rc[1-9]\d*\.zip$", name))

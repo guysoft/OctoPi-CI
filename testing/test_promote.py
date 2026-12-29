@@ -29,7 +29,7 @@ def nightly(tmp_path):
                 "image_download_size": len(payload),
             },
         }))
-    _, entries, uploads = prepare("nightly", artifacts, tmp_path, "2026-12-11", env)
+    _, entries, _, uploads = prepare("nightly", artifacts, tmp_path, "2026-12-11", env)
     assert len(entries) == 3
     assert len({entry["url"] for entry in entries}) == 3
     manifest, _ = next((local, remote) for local, remote in uploads if Path(remote).name.startswith("build-"))
@@ -58,9 +58,10 @@ def test_nightly_to_rc_to_stable(nightly):
         assert stable["images"][target]["entry"] == image["entry"]
     feed = {"os_list": [image["public_entry"] for image in nightly["images"].values()]}
     with_rc = promote.update_feed(feed, rc)
-    assert len(with_rc["os_list"]) == 6
+    assert len(with_rc["os_list"]) == 4
+    assert not any("lepotato" in entry["url"] for entry in with_rc["os_list"])
     stable_feed = promote.update_feed(with_rc, stable)
-    assert len(stable_feed["os_list"]) == 6
+    assert len(stable_feed["os_list"]) == 4
     assert not any("/rcs/" in entry["url"] for entry in stable_feed["os_list"])
 
 
