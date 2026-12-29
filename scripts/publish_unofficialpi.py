@@ -11,6 +11,7 @@ import tempfile
 from urllib.parse import urlsplit
 from urllib.request import urlopen
 
+from build_set import ARCHES, BUILD_ID, identity
 from select_run import is_published
 
 
@@ -18,6 +19,7 @@ WEB = "https://unofficialpi.org"
 ROOT = "/Distros/OctoPi"
 FEED = "/rpi-imager/rpi-imager-octopi.json"
 NIGHTLY = {"armhf": f"{ROOT}/nightly", "arm64": f"{ROOT}/nightly-arm64"}
+LEPOTATO_NIGHTLY = f"{ROOT}/debian_lepotato/nightly"
 DEVICES = {
     "arm64": ["pi3-64bit", "pi4-64bit", "pi5-64bit"],
     "armhf": ["pi1-32bit", "pi2-32bit", "pi3-32bit", "pi3-64bit",
@@ -102,10 +104,23 @@ def prepare(channel, artifacts, work, today, env, rehearsal=False):
     token = f"{env['OCTOPI_RUN_ID']}-{env['OCTOPI_RUN_ATTEMPT']}"
     if not re.fullmatch(r"\d+-\d+", token):
         raise ValueError("Invalid workflow run ID")
+    # Keep publishing existing two-image nightlies during the builder cutover,
+    # but only a complete, versioned build can be promoted.
+    first = json.loads((artifacts / "octopi-publish-armhf/provenance.json").read_text())
+    images = {}
+    if "target" in first:
+        for target in ARCHES:
+            source = artifacts / f"octopi-publish-{target}" / "provenance.json"
+            images[target] = json.loads(source.read_text())
+        build_id = identity(images)
+    else:
+        build_id = None
     custompios = None
     version = None
-    for arch, devices in DEVICES.items():
-        source = artifacts / f"octopi-publish-{arch}"
+    for target in (*DEVICES, "lepotato") if build_id else DEVICES:
+        arch = ARCHES[target]
+        devices = ["aml-s905x-cc"] if target == "lepotato" else DEVICES[target]
+        source = artifacts / f"octopi-publish-{target}"
         manifest = json.loads((source / "provenance.json").read_text())
         if (manifest["architecture"] != arch or manifest["octopi_sha"] != env["OCTOPI_SHA"]
                 or manifest["run_id"] != env["OCTOPI_RUN_ID"]
@@ -130,36 +145,50 @@ def prepare(channel, artifacts, work, today, env, rehearsal=False):
         if rehearsal:
             folder = f"{ROOT}/octopi-ci-rehearsal/{token}"
         else:
-            folder = NIGHTLY[arch] if channel == "nightly" else ROOT
+            folder = (LEPOTATO_NIGHTLY if target == "lepotato" else NIGHTLY[arch]) if channel == "nightly" else ROOT
             if channel == "rc":
                 folder += "/rcs"
         prefix = "" if channel == "stable" else f"{today}_"
-        name = f"{prefix}{archive.stem}-gha-{token}-{arch}.zip"
+        name = (f"{prefix}{archive.stem}-build-{build_id}.zip" if build_id
+                else f"{prefix}{archive.stem}-gha-{token}-{arch}.zip")
         label = {"nightly": "Nightly", "rc": "RC", "stable": "Stable"}[channel]
         bits = " 64-bit" if arch == "arm64" else ""
         entry = dict(entry, url=f"{WEB}{folder}/{name}", release_date=today,
                      devices=devices, name=f"OctoPi version {manifest['version']}{bits} ({label})")
+        if target == "lepotato":
+            entry["name"] = f"OctoPi version {version} for Le Potato (Beta, {label})"
+            entry.pop("init_format", None)
+        if build_id:
+            entry["octopi_build_run"] = int(manifest["run_id"])
+            images[target]["public_entry"] = entry
         entries.append(entry)
         uploads.append((archive, f"{folder}/{name}"))
-        output = work / arch
+        output = work / target
         output.mkdir()
         md5 = output / f"{name}.md5"
         md5.write_text(f"{digest(archive, 'md5')}  {name}\n")
         uploads.append((md5, f"{folder}/{md5.name}"))
-        snippet = output / (f"{today}_{arch}_rpi-imager-snipplet.json" if rehearsal else
+        snippet = output / (f"{today}_{target}_rpi-imager-snipplet.json" if rehearsal else
                             f"{today}_rpi-imager-snipplet.json" if channel == "nightly"
                             else f"{name[:-4]}_rpi-imager-snipplet.json")
         write_json(snippet, dict(entry, url=name.removeprefix(prefix)))
         uploads.append((snippet, f"{folder}/{snippet.name}"))
         uploads.append((source / "provenance.json", f"{folder}/{name}.provenance.json"))
         sidecar = source / f"ffmpeg-hls-{'arm' if arch == 'armhf' else 'aarch64'}.tar.gz"
-        if sidecar.is_file():
+        if sidecar.is_file() and (not rehearsal or target != "lepotato"):
             uploads.append((sidecar, f"{folder}/{prefix}{sidecar.name}"))
+    if build_id:
+        manifest = work / f"build-{build_id}.json"
+        write_json(manifest, {"build_id": build_id, "channel": "nightly", "images": images})
+        folder = f"{ROOT}/octopi-ci-rehearsal/{token}" if rehearsal else NIGHTLY["armhf"]
+        uploads.append((manifest, f"{folder}/{manifest.name}"))
+        print(f"OctoPi build ID: {build_id}")
     return token, entries, uploads
 
 
 def update_feed(previous, channel, entries):
-    folders = {"stable": {ROOT}, "rc": {f"{ROOT}/rcs"}, "nightly": set(NIGHTLY.values())}
+    folders = {"stable": {ROOT}, "rc": {f"{ROOT}/rcs"},
+               "nightly": {*NIGHTLY.values(), LEPOTATO_NIGHTLY}}
     current_urls = {entry["url"] for entry in entries}
     keep, prior_nightlies = [], []
     retained = set()
@@ -172,7 +201,7 @@ def update_feed(previous, channel, entries):
         # the unverified Jenkins entries into the new nightly feed.
         elif (channel == "nightly" and folder not in retained
               and entry["url"] not in current_urls
-              and re.search(r"-gha-\d+-\d+-arm(?:hf|64)\.zip$", name)):
+              and re.search(rf"-(?:gha-\d+-\d+-arm(?:hf|64)|build-{BUILD_ID})\.zip$", name)):
             prior_nightlies.append(entry)
             retained.add(folder)
     if channel == "nightly":

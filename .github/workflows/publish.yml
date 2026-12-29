@@ -15,7 +15,7 @@ on:
         type: string
       channel:
         type: choice
-        options: [nightly, rc, stable]
+        options: [nightly]
         default: nightly
       publish:
         description: Write to unofficialpi.org (otherwise preview only)
