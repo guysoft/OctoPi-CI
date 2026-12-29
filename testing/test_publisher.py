@@ -144,7 +144,7 @@ def test_feed_switch_happens_only_after_verification(fail, monkeypatch, tmp_path
 
     server = Mock(upload=upload)
     monkeypatch.setattr(publisher, "check_public", verify)
-    args = (server, "42-1", [entry], [(archive, "/test.zip")], feed)
+    args = (server, "42-1", [entry], [(archive, "/test.zip")], (feed, publisher.FEED))
     if fail:
         with pytest.raises((OSError, ValueError)):
             publisher.publish(*args)
@@ -163,6 +163,18 @@ def test_rehearsal_uses_scratch_and_skips_live_paths(artifacts, tmp_path):
     destinations = [destination for _, destination in uploads]
     assert not any("/nightly" in destination for destination in destinations)
     assert all("/octopi-ci-rehearsal/42-1/" in destination for destination in destinations)
+
+
+def test_lepotato_feed_keeps_one_entry_per_directory():
+    def entry(path, name):
+        return {"url": publisher.WEB + path, "name": name}
+
+    nightly = entry("/debian_lepotato/nightly/old-build-a.zip", "old nightly")
+    rc = entry("/rcs/old-rc.zip", "old rc")
+    new_nightly = entry("/debian_lepotato/nightly/new-build-b.zip", "new nightly")
+    feed = publisher.merge_lepotato_feed(
+        {"os_list": [nightly, rc]}, [new_nightly])
+    assert [e["name"] for e in feed["os_list"]] == ["new nightly", "old rc"]
 
 
 def test_rehearsal_publish_never_writes_the_feed(monkeypatch, tmp_path):

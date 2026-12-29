@@ -88,6 +88,7 @@ def test_feed_only_switches_after_all_archives_verify(nightly, tmp_path, monkeyp
     server = Mock()
     server.upload.side_effect = lambda local, path, token: writes.update({path: local.read_bytes()})
     server.get_feed.side_effect = lambda local: local.write_text('{"os_list":[]}')
+    server.get_optional_feed.side_effect = lambda path: {"os_list": []}
     monkeypatch.setattr(promote, "exists", lambda server, path: path in writes)
 
     def download(entry, path):
@@ -108,4 +109,4 @@ def test_feed_only_switches_after_all_archives_verify(nightly, tmp_path, monkeyp
     monkeypatch.setattr(promote, "check_public", verify)
     writes.clear()
     promote.publish(server, nightly, rc, marker, tmp_path, "99-2", False)
-    assert list(writes)[-2:] == [marker, promote.FEED]
+    assert list(writes)[-3:] == [marker, promote.FEED, promote.LEPOTATO_FEED]

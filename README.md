@@ -98,7 +98,13 @@ snippet are still published and verified, and it stays in the build ID manifest
 so it can be promoted with the other two images. It is deliberately left out of
 `os_list` in `/rpi-imager/rpi-imager-octopi.json`: that file is a Raspberry Pi
 Imager repository, and the Imager schema describes `devices` as Raspberry Pi
-models. Publish Le Potato through its own directory and snippet instead.
+models.
+
+Instead, Le Potato is listed in `/rpi-imager/rpi-imager-octopi-lepotato.json`,
+which the unofficial imager feed
+(`guysoft/pi-imager-web`) shows under **Unofficial**. That feed keeps one Le
+Potato entry per directory, so the newest nightly and a promoted RC can both be
+listed.
 
 After a successful publish, the cleanup step removes `-gha-` ZIPs and sidecars
 that are neither in the live feed nor newer than 7 days, and rehearsal uploads
