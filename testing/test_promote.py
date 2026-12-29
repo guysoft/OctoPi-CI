@@ -29,7 +29,7 @@ def nightly(tmp_path):
                 "image_download_size": len(payload),
             },
         }))
-    _, entries, uploads = prepare("nightly", artifacts, tmp_path, "2026-12-11", env)
+    _, entries, _, uploads = prepare("nightly", artifacts, tmp_path, "2026-12-11", env)
     assert len(entries) == 3
     assert len({entry["url"] for entry in entries}) == 3
     manifest, _ = next((local, remote) for local, remote in uploads if Path(remote).name.startswith("build-"))
@@ -58,9 +58,10 @@ def test_nightly_to_rc_to_stable(nightly):
         assert stable["images"][target]["entry"] == image["entry"]
     feed = {"os_list": [image["public_entry"] for image in nightly["images"].values()]}
     with_rc = promote.update_feed(feed, rc)
-    assert len(with_rc["os_list"]) == 6
+    assert len(with_rc["os_list"]) == 4
+    assert not any("lepotato" in entry["url"] for entry in with_rc["os_list"])
     stable_feed = promote.update_feed(with_rc, stable)
-    assert len(stable_feed["os_list"]) == 6
+    assert len(stable_feed["os_list"]) == 4
     assert not any("/rcs/" in entry["url"] for entry in stable_feed["os_list"])
 
 
@@ -87,6 +88,7 @@ def test_feed_only_switches_after_all_archives_verify(nightly, tmp_path, monkeyp
     server = Mock()
     server.upload.side_effect = lambda local, path, token: writes.update({path: local.read_bytes()})
     server.get_feed.side_effect = lambda local: local.write_text('{"os_list":[]}')
+    server.get_optional_feed.side_effect = lambda path: {"os_list": []}
     monkeypatch.setattr(promote, "exists", lambda server, path: path in writes)
 
     def download(entry, path):
@@ -107,4 +109,4 @@ def test_feed_only_switches_after_all_archives_verify(nightly, tmp_path, monkeyp
     monkeypatch.setattr(promote, "check_public", verify)
     writes.clear()
     promote.publish(server, nightly, rc, marker, tmp_path, "99-2", False)
-    assert list(writes)[-2:] == [marker, promote.FEED]
+    assert list(writes)[-3:] == [marker, promote.FEED, promote.LEPOTATO_FEED]

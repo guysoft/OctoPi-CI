@@ -89,17 +89,32 @@ and moves roughly 2.8 GB each way, so delete the scratch directory afterwards.
 | --- | --- |
 | armhf nightly | `/Distros/OctoPi/nightly/` |
 | arm64 nightly | `/Distros/OctoPi/nightly-arm64/` |
+| Le Potato nightly | `/Distros/OctoPi/debian_lepotato/nightly/` |
 | RC | `/Distros/OctoPi/rcs/` |
 | Stable | `/Distros/OctoPi/` |
+
+Le Potato is an AML-S905X-CC board, not a Raspberry Pi. Its ZIP, MD5 and
+snippet are still published and verified, and it stays in the build ID manifest
+so it can be promoted with the other two images. It is deliberately left out of
+`os_list` in `/rpi-imager/rpi-imager-octopi.json`: that file is a Raspberry Pi
+Imager repository, and the Imager schema describes `devices` as Raspberry Pi
+models.
+
+Instead, Le Potato is listed in `/rpi-imager/rpi-imager-octopi-lepotato.json`,
+which the unofficial imager feed
+(`guysoft/pi-imager-web`) shows under **Unofficial**. That feed keeps one Le
+Potato entry per directory, so the newest nightly and a promoted RC can both be
+listed.
 
 After a successful publish, the cleanup step removes `-gha-` ZIPs and sidecars
 that are neither in the live feed nor newer than 7 days, and rehearsal uploads
 older than 1 day. It never touches Jenkins-era files, stable images, or anything
 the feed references, and it is non-fatal.
 
-Both public ZIPs must match their SHA-256 checksums before the publisher
+The public ZIPs must match their SHA-256 checksums before the publisher
 atomically replaces `/rpi-imager/rpi-imager-octopi.json`. The nightly feed keeps
-stable and RC entries and one previous Actions nightly per architecture. HTTPS
+stable and RC entries and one previous Actions nightly per architecture. Le
+Potato entries are dropped from that feed on every publish. HTTPS
 readback roughly doubles transfer for each published build. ZIPs already on
 disk are not pruned by this workflow.
 

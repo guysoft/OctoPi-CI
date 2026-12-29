@@ -20,6 +20,9 @@ ROOT = "/Distros/OctoPi"
 FEED = "/rpi-imager/rpi-imager-octopi.json"
 NIGHTLY = {"armhf": f"{ROOT}/nightly", "arm64": f"{ROOT}/nightly-arm64"}
 LEPOTATO_NIGHTLY = f"{ROOT}/debian_lepotato/nightly"
+# Le Potato is not a Raspberry Pi board, so it is listed only in this feed,
+# which guysoft/pi-imager-web serves under "Unofficial".
+LEPOTATO_FEED = "/rpi-imager/rpi-imager-octopi-lepotato.json"
 DEVICES = {
     "arm64": ["pi3-64bit", "pi4-64bit", "pi5-64bit"],
     "armhf": ["pi1-32bit", "pi2-32bit", "pi3-32bit", "pi3-64bit",
@@ -80,6 +83,13 @@ class Sftp:
         self.client.get(FEED, str(path))
         return json.loads(path.read_text())
 
+    def get_optional_feed(self, path):
+        try:
+            with self.client.open(path) as handle:
+                return json.load(handle)
+        except IOError:
+            return {"os_list": []}
+
     def upload(self, path, destination, token):
         # Stage in the destination directory so the final rename is atomic.
         folder, name = destination.rsplit("/", 1)
@@ -100,7 +110,10 @@ def check_public(entry):
 
 
 def prepare(channel, artifacts, work, today, env, rehearsal=False):
-    entries, uploads = [], []
+    # entries verify every published archive; feed_entries is what the Raspberry
+    # Pi Imager feed lists. Le Potato is a non-Raspberry Pi board, so it is
+    # published under debian_lepotato/ but never added to the Pi feed.
+    entries, feed_entries, uploads = [], [], []
     token = f"{env['OCTOPI_RUN_ID']}-{env['OCTOPI_RUN_ATTEMPT']}"
     if not re.fullmatch(r"\d+-\d+", token):
         raise ValueError("Invalid workflow run ID")
@@ -162,6 +175,8 @@ def prepare(channel, artifacts, work, today, env, rehearsal=False):
             entry["octopi_build_run"] = int(manifest["run_id"])
             images[target]["public_entry"] = entry
         entries.append(entry)
+        if target != "lepotato":
+            feed_entries.append(entry)
         uploads.append((archive, f"{folder}/{name}"))
         output = work / target
         output.mkdir()
@@ -183,7 +198,21 @@ def prepare(channel, artifacts, work, today, env, rehearsal=False):
         folder = f"{ROOT}/octopi-ci-rehearsal/{token}" if rehearsal else NIGHTLY["armhf"]
         uploads.append((manifest, f"{folder}/{manifest.name}"))
         print(f"OctoPi build ID: {build_id}")
-    return token, entries, uploads
+    return token, entries, feed_entries, uploads
+
+
+def lepotato_entries(entries):
+    return [entry for entry in entries if "aml-s905x-cc" in entry.get("devices", [])]
+
+
+def merge_lepotato_feed(previous, entries):
+    """Keep one Le Potato entry per directory, newest publish wins."""
+    def folder(entry):
+        return urlsplit(entry["url"]).path.rsplit("/", 1)[0]
+
+    fresh = {folder(entry) for entry in entries}
+    return {"os_list": entries + [entry for entry in previous.get("os_list", [])
+                                 if folder(entry) not in fresh]}
 
 
 def update_feed(previous, channel, entries):
@@ -199,7 +228,8 @@ def update_feed(previous, channel, entries):
             keep.append(entry)
         # Keep one previously verified nightly per architecture. Do not carry
         # the unverified Jenkins entries into the new nightly feed.
-        elif (channel == "nightly" and folder not in retained
+        elif (channel == "nightly" and folder != LEPOTATO_NIGHTLY
+              and folder not in retained
               and entry["url"] not in current_urls
               and re.search(rf"-(?:gha-\d+-\d+-arm(?:hf|64)|build-{BUILD_ID})\.zip$", name)):
             prior_nightlies.append(entry)
@@ -209,13 +239,13 @@ def update_feed(previous, channel, entries):
     return dict(previous, os_list=entries + keep)
 
 
-def publish(sftp, token, entries, uploads, feed=None):
+def publish(sftp, token, entries, uploads, *feeds):
     for path, destination in uploads:
         sftp.upload(path, destination, token)
     for entry in entries:
         check_public(entry)
-    if feed is not None:
-        sftp.upload(feed, FEED, token)
+    for feed, destination in feeds:
+        sftp.upload(feed, destination, token)
 
 
 def main():
@@ -228,15 +258,23 @@ def main():
     today = datetime.now(timezone.utc).date().isoformat()
     with tempfile.TemporaryDirectory() as directory:
         work = Path(directory)
-        token, entries, uploads = prepare(
+        token, entries, feed_entries, uploads = prepare(
             args.channel, Path("artifacts"), work, today, os.environ, args.rehearsal)
         if args.preview:
             with urlopen(WEB + FEED, timeout=30) as response:
                 previous = json.load(response)
             output = Path("preview")
             output.mkdir()
-            write_json(output / "uploads.json", [destination for _, destination in uploads] + [FEED])
-            write_json(output / Path(FEED).name, update_feed(previous, args.channel, entries))
+            write_json(output / "uploads.json",
+                       [destination for _, destination in uploads] + [FEED, LEPOTATO_FEED])
+            try:
+                with urlopen(WEB + LEPOTATO_FEED, timeout=30) as response:
+                    previous_lepotato = json.load(response)
+            except OSError:
+                previous_lepotato = {"os_list": []}
+            write_json(output / Path(LEPOTATO_FEED).name,
+                       merge_lepotato_feed(previous_lepotato, lepotato_entries(entries)))
+            write_json(output / Path(FEED).name, update_feed(previous, args.channel, feed_entries))
         elif args.rehearsal:
             sftp = Sftp(work)
             try:
@@ -245,7 +283,9 @@ def main():
                 sftp.close()
             output = Path("preview")
             output.mkdir(exist_ok=True)
-            write_json(output / Path(FEED).name, {"os_list": entries})
+            write_json(output / Path(FEED).name, {"os_list": feed_entries})
+            write_json(output / Path(LEPOTATO_FEED).name,
+                       {"os_list": lepotato_entries(entries)})
             write_json(output / "uploads.json", [destination for _, destination in uploads])
             print("Rehearsal complete; live feed untouched.")
         else:
@@ -256,8 +296,12 @@ def main():
                     print("Already published; no upload.")
                     return
                 feed = work / Path(FEED).name
-                write_json(feed, update_feed(previous, args.channel, entries))
-                publish(sftp, token, entries, uploads, feed)
+                write_json(feed, update_feed(previous, args.channel, feed_entries))
+                lepotato_feed = work / Path(LEPOTATO_FEED).name
+                write_json(lepotato_feed, merge_lepotato_feed(
+                    sftp.get_optional_feed(LEPOTATO_FEED), lepotato_entries(entries)))
+                publish(sftp, token, entries, uploads, (feed, FEED),
+                        (lepotato_feed, LEPOTATO_FEED))
             finally:
                 sftp.close()
 

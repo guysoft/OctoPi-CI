@@ -14,7 +14,8 @@ from urllib.request import urlopen
 
 from build_set import BUILD_ID, VERSION, identity
 from publish_unofficialpi import (
-    FEED, LEPOTATO_NIGHTLY, NIGHTLY, ROOT, WEB, Sftp, check_public, digest, write_json,
+    FEED, LEPOTATO_FEED, LEPOTATO_NIGHTLY, NIGHTLY, ROOT, WEB, Sftp, check_public, digest,
+    merge_lepotato_feed, write_json,
 )
 
 
@@ -97,7 +98,10 @@ def fetch_zip(entry, local):
 
 
 def update_feed(feed, manifest):
-    entries = [image["public_entry"] for image in manifest["images"].values()]
+    # Le Potato is not a Raspberry Pi board. Its archive stays downloadable at
+    # its promoted URL, but it must not appear in the Raspberry Pi Imager feed.
+    entries = [image["public_entry"] for target, image in manifest["images"].items()
+               if target != "lepotato"]
     channel = manifest["channel"]
     version = manifest["images"]["armhf"]["version"]
 
@@ -105,13 +109,19 @@ def update_feed(feed, manifest):
         path = urlsplit(entry["url"]).path
         folder, _, name = path.rpartition("/")
         if channel == "rc":
-            return folder != f"{ROOT}/rcs"
-        if folder == ROOT:
+            return folder not in (f"{ROOT}/rcs", LEPOTATO_NIGHTLY)
+        if folder in (ROOT, LEPOTATO_NIGHTLY):
             return False
         return not (folder == f"{ROOT}/rcs"
                     and re.search(rf"-{re.escape(version)}-rc[1-9]\d*\.zip$", name))
 
     return dict(feed, os_list=entries + [entry for entry in feed["os_list"] if keep(entry)])
+
+
+def update_lepotato_feed(feed, manifest):
+    entries = [image["public_entry"] for target, image in manifest["images"].items()
+               if target == "lepotato"]
+    return merge_lepotato_feed(feed, entries)
 
 
 def exists(server, path):
@@ -171,6 +181,10 @@ def publish(server, source, promoted, marker, work, token, rehearsal):
         server.get_feed(feed)
         write_json(feed, update_feed(json.loads(feed.read_text()), promoted))
         server.upload(feed, FEED, token)
+        lepotato_feed = work / "lepotato-feed.json"
+        write_json(lepotato_feed, update_lepotato_feed(
+            server.get_optional_feed(LEPOTATO_FEED), promoted))
+        server.upload(lepotato_feed, LEPOTATO_FEED, token)
 
 
 def main():
@@ -192,6 +206,11 @@ def main():
     print(f"Release manifest: {WEB}{marker}")
     if args.mode == "preview":
         print(json.dumps(update_feed(read_public(FEED), promoted), indent=2))
+        try:
+            previous_lepotato = read_public(LEPOTATO_FEED)
+        except OSError:
+            previous_lepotato = {"os_list": []}
+        print(json.dumps(update_lepotato_feed(previous_lepotato, promoted), indent=2))
         return
     with tempfile.TemporaryDirectory() as directory:
         work = Path(directory)
